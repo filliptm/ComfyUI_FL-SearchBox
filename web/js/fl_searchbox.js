@@ -1,5 +1,5 @@
 import { app } from "../../../scripts/app.js";
-
+import { fetchJson, formatBytes, hasAccelerator, queueIsBusy, requestMemoryRelease, vramFreeBytes, waitForMemoryRelease } from "./memory_release.js";
 app.registerExtension({
     name: "FL.UIAddons",
 
@@ -109,6 +109,41 @@ app.registerExtension({
                     el.appendChild(row);
                 }
 
+                const memoryDivider = document.createElement("div");
+                memoryDivider.style.cssText =
+                    "border-top: 1px solid var(--border-color); margin: 18px 0 14px 0;";
+                el.appendChild(memoryDivider);
+
+                const memoryHeader = document.createElement("div");
+                memoryHeader.textContent = "Memory";
+                memoryHeader.style.cssText =
+                    "font-size: 0.75em; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--descrip-text); margin-bottom: 10px;";
+                el.appendChild(memoryHeader);
+
+                const releaseBtn = document.createElement("button");
+                releaseBtn.type = "button";
+                releaseBtn.textContent = "Release VRAM";
+                releaseBtn.style.cssText = [
+                    "width: 100%",
+                    "padding: 9px 12px",
+                    "background: var(--comfy-menu-bg, #27272a)",
+                    "color: var(--fg-color)",
+                    "border: 1px solid var(--border-color)",
+                    "border-radius: 6px",
+                    "font-weight: 600",
+                    "font-size: 0.9em",
+                    "cursor: pointer",
+                ].join(";");
+
+                const releaseStatus = document.createElement("div");
+                releaseStatus.setAttribute("aria-live", "polite");
+                releaseStatus.textContent = "Unload loaded models and cached accelerator memory.";
+                releaseStatus.style.cssText =
+                    "font-size: 0.78em; color: var(--descrip-text); margin-top: 8px; line-height: 1.35;";
+                releaseBtn.addEventListener("click", () => releaseMemory(releaseBtn, releaseStatus));
+                el.appendChild(releaseBtn);
+                el.appendChild(releaseStatus);
+
                 // ── Backend Section ──
                 const divider = document.createElement("div");
                 divider.style.cssText =
@@ -155,20 +190,45 @@ app.registerExtension({
             },
         });
 
-        // ── Restart Helpers ──
+        // ── Backend Helpers ──
         async function isQueueBusy() {
             try {
-                const r = await fetch("/queue", { cache: "no-store" });
-                if (!r.ok) return false;
-                const data = await r.json();
-                const running = data?.queue_running?.length ?? 0;
-                const pending = data?.queue_pending?.length ?? 0;
-                return running + pending > 0;
+                return queueIsBusy(await fetchJson(fetch, "/queue", { cache: "no-store" }));
             } catch {
                 return false;
             }
         }
 
+        async function releaseMemory(btn, status) {
+            if (await isQueueBusy()) {
+                status.textContent = "Queue is active. Finish or cancel the workflow before releasing VRAM.";
+                return;
+            }
+            if (!window.confirm("Unload all loaded models and release cached accelerator memory?")) return;
+
+            btn.disabled = true;
+            const label = btn.textContent;
+            btn.textContent = "Releasing…";
+            status.textContent = "Requesting ComfyUI memory cleanup…";
+            try {
+                const before = await fetchJson(fetch, "/system_stats", { cache: "no-store" });
+                await requestMemoryRelease(fetch);
+                const after = await waitForMemoryRelease(fetch, before);
+                const released = Math.max(0, vramFreeBytes(after) - vramFreeBytes(before));
+                if (!hasAccelerator(after)) {
+                    status.textContent = "Cleanup complete — no accelerator VRAM reported.";
+                } else if (released > 0) {
+                    status.textContent = `Released ${formatBytes(released)} VRAM.`;
+                } else {
+                    status.textContent = "Cleanup complete.";
+                }
+            } catch (error) {
+                status.textContent = `VRAM release failed: ${error.message}`;
+            } finally {
+                btn.textContent = label;
+                btn.disabled = false;
+            }
+        }
         async function pollServerBackUp(maxWaitMs = 60000) {
             const start = Date.now();
             // Give the parent a moment to die first.

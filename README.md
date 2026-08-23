@@ -14,6 +14,7 @@ UI enhancements for ComfyUI that restore and improve canvas interaction workflow
 | **Taller Results List** | The legacy search box results area is expanded from the default 200px to 70% of the viewport height, showing significantly more nodes at a glance. |
 | **Escape to Close** | Press `Escape` to dismiss the connection menu — no need to click off. |
 | **Link Cutting** | Hold `Shift` and drag across the canvas to draw a red dotted line that severs any connections it crosses. Supports undo with `Ctrl+Z`. |
+| **Release VRAM** | Sidebar action that unloads ComfyUI models and frees cached accelerator memory through ComfyUI's built-in `/free` endpoint. Available only when the queue is idle. |
 | **Sidebar Settings Panel** | A dedicated sidebar button with per-feature toggles. Each feature can be enabled or disabled independently — settings persist across sessions. |
 
 ## Installation
@@ -49,6 +50,7 @@ ComfyUI's frontend moved away from the legacy type-filtered connection menu in f
 - **Link drops** are intercepted by patching `linkConnector.dropOnNothing`, bypassing the Vue routing layer entirely.
 - **Double-clicks** are intercepted via a capture-phase listener on `litegraph:canvas` events, firing before the Vue handler.
 - **Link cutting** uses capture-phase pointer event listeners on `document` to intercept Shift+drag before litegraph processes it, then tests intersection against rendered link `Path2D` objects.
+- **VRAM release** calls ComfyUI's built-in `/free` endpoint with `free_memory: true`; core ComfyUI unloads models, resets execution state, runs garbage collection, and clears the selected accelerator backend cache.
 
 ## License
 
